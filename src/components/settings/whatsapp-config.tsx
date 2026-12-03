@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { CoexistenceSignup } from './coexistence-signup';
 import { toast } from 'sonner';
 import {
   Eye,
@@ -740,6 +741,7 @@ export function WhatsAppConfig() {
         )}
 
         {/* API Credentials */}
+        {connectionStatus === 'disconnected' && <CoexistenceSignup />}
         <Card>
           <CardHeader>
             <CardTitle className="text-foreground">{t('apiCredentialsTitle')}</CardTitle>
