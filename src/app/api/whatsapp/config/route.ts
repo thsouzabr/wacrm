@@ -263,7 +263,36 @@ export async function POST(request: Request) {
     if (!limit.success) return rateLimitResponse(limit)
 
     const body = await request.json()
-    const { phone_number_id, waba_id, access_token, verify_token, pin } = body
+    const { phone_number_id, waba_id, verify_token } = body
+    let { access_token, pin } = body
+    const coexistence = typeof body.signup_code === 'string'
+    if (coexistence) {
+      const appId = process.env.NEXT_PUBLIC_META_APP_ID
+      const secret = process.env.META_APP_SECRET
+      if (!appId || !secret || !process.env.ENCRYPTION_KEY) {
+        return NextResponse.json({ error: 'Configure o aplicativo Meta e a criptografia do piloto.' }, { status: 503 })
+      }
+      if (!isNumericMetaId(phone_number_id) || !isNumericMetaId(waba_id) || !body.signup_code) {
+        return NextResponse.json({ error: 'Cadastro da Meta incompleto.' }, { status: 400 })
+      }
+      const exchange = await fetch('https://graph.facebook.com/v23.0/oauth/access_token', {
+        method: 'POST',
+        body: new URLSearchParams({ client_id: appId, client_secret: secret, code: body.signup_code }),
+        cache: 'no-store',
+      })
+      const token = await exchange.json()
+      if (!exchange.ok || typeof token.access_token !== 'string') {
+        return NextResponse.json({ error: 'Autorização expirada ou recusada. Abra o cadastro novamente.' }, { status: 400 })
+      }
+      access_token = token.access_token
+      pin = undefined
+      const phone = await fetch('https://graph.facebook.com/v23.0/' + phone_number_id + '?fields=is_on_biz_app', {
+        headers: { Authorization: 'Bearer ' + access_token }, cache: 'no-store',
+      })
+      if (!phone.ok || (await phone.json()).is_on_biz_app !== true) {
+        return NextResponse.json({ error: 'A Meta ainda não confirmou a coexistência neste número.' }, { status: 400 })
+      }
+    }
 
     if (!access_token || !phone_number_id) {
       return NextResponse.json(
@@ -427,7 +456,7 @@ export async function POST(request: Request) {
     // when the same number is already registered and no PIN was
     // supplied — re-registering an already-active number with a
     // stale PIN would actually fail and undo the active subscription.
-    let registeredAt: string | null = sameNumber ? existing.registered_at : null
+    let registeredAt: string | null = sameNumber ? existing.registered_at : coexistence ? new Date().toISOString() : null
     let registrationError: string | null = null
     let registrationMeta: ReturnType<typeof metaErrorPayload> | null = null
     // True when registration was deliberately skipped because no PIN
@@ -436,7 +465,7 @@ export async function POST(request: Request) {
     let registrationSkipped = false
 
     const needsRegistration = !sameNumber || (typeof pin === 'string' && pin.length > 0)
-    if (needsRegistration) {
+    if (needsRegistration && !coexistence) {
       if (!pin) {
         // No PIN provided. Meta TEST numbers (Developer Console) are
         // pre-registered by Meta and expose no two-step verification
